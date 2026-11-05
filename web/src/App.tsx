@@ -1,6 +1,7 @@
 import { GameShell, GameTopbar, GameAuth, useGameSounds } from "@freegamestore/games";
 import { useLeaderboard } from '@freegamestore/games';
 import { useCallback, useEffect, useRef, useState } from "react";
+import { GRID_SIZE, randomFreeCell, step, type Direction, type Position } from "./game";
 
 // useGameSounds reads SoundContext which GameShell provides INTERNALLY.
 // Calling it directly above <GameShell> would get a disconnected (muted)
@@ -14,28 +15,13 @@ function AudioBridge({ apiRef }: { apiRef: React.MutableRefObject<SoundsApi | nu
   return null;
 }
 
-type Direction = "UP" | "DOWN" | "LEFT" | "RIGHT";
-type Position = { x: number; y: number };
-
 const OPPOSITE: Record<Direction, Direction> = { UP: "DOWN", DOWN: "UP", LEFT: "RIGHT", RIGHT: "LEFT" };
 const ARROW_DIRS: Record<string, Direction> = { ArrowUp: "UP", ArrowDown: "DOWN", ArrowLeft: "LEFT", ArrowRight: "RIGHT" };
 const MAX_QUEUED_TURNS = 3;
 
-const GRID_SIZE = 20;
 const INITIAL_SPEED = 150;
 const SPEED_DECREASE = 5;
 const MIN_SPEED = 50;
-
-function getRandomPosition(snake: Position[]): Position {
-  let pos: Position;
-  do {
-    pos = {
-      x: Math.floor(Math.random() * GRID_SIZE),
-      y: Math.floor(Math.random() * GRID_SIZE),
-    };
-  } while (snake.some((s) => s.x === pos.x && s.y === pos.y));
-  return pos;
-}
 
 export default function App() {
   const [snake, setSnake] = useState<Position[]>([{ x: 10, y: 10 }]);
@@ -76,7 +62,7 @@ export default function App() {
   const resetGame = useCallback(() => {
     const initialSnake = [{ x: 10, y: 10 }];
     setSnake(initialSnake);
-    setFood(getRandomPosition(initialSnake));
+    setFood(randomFreeCell(initialSnake)!);
     directionRef.current = "RIGHT";
     turnQueueRef.current = [];
     setScore(0);
@@ -99,11 +85,12 @@ export default function App() {
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       const dir = ARROW_DIRS[e.key];
-      if (dir) changeDirection(dir);
       if (dir || e.key === " ") {
         e.preventDefault();
+        // Reset first: it clears the turn queue, which would drop this key's turn.
         if (!started || gameOver) resetGame();
       }
+      if (dir) changeDirection(dir);
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
@@ -150,60 +137,26 @@ export default function App() {
     const interval = setInterval(() => {
       if (gameOverRef.current || pausedRef.current) return;
 
-      const currentSnake = snakeRef.current;
-      const head = currentSnake[0];
-      if (!head) return;
-
       const turn = turnQueueRef.current.shift();
       if (turn) directionRef.current = turn;
 
-      let newHead: Position;
-      switch (directionRef.current) {
-        case "UP":
-          newHead = { x: head.x, y: head.y - 1 };
-          break;
-        case "DOWN":
-          newHead = { x: head.x, y: head.y + 1 };
-          break;
-        case "LEFT":
-          newHead = { x: head.x - 1, y: head.y };
-          break;
-        case "RIGHT":
-          newHead = { x: head.x + 1, y: head.y };
-          break;
-      }
-
-      // Check wall collision
-      if (
-        newHead.x < 0 ||
-        newHead.x >= GRID_SIZE ||
-        newHead.y < 0 ||
-        newHead.y >= GRID_SIZE
-      ) {
+      const result = step(snakeRef.current, directionRef.current, foodRef.current);
+      if (result.kind === "dead") {
         soundsRef.current?.playGameOver();
         setGameOver(true);
         return;
       }
-
-      // Check self collision
-      if (currentSnake.some((s) => s.x === newHead.x && s.y === newHead.y)) {
-        soundsRef.current?.playGameOver();
-        setGameOver(true);
-        return;
-      }
-
-      const currentFood = foodRef.current;
-      const ate = newHead.x === currentFood.x && newHead.y === currentFood.y;
-      const newSnake = [newHead, ...currentSnake];
-      if (!ate) {
-        newSnake.pop();
-      } else {
-        const newScore = scoreRef.current + 1;
-        setScore(newScore);
-        setFood(getRandomPosition(newSnake));
+      if (result.kind === "ate") {
+        setScore(scoreRef.current + 1);
         soundsRef.current?.playScore();
+        if (result.food) {
+          setFood(result.food);
+        } else {
+          // Board full: nowhere left to put food, so the run is over.
+          setGameOver(true);
+        }
       }
-      setSnake(newSnake);
+      setSnake(result.snake);
     }, speed);
 
     return () => clearInterval(interval);
@@ -239,13 +192,12 @@ export default function App() {
       }
     >
       <AudioBridge apiRef={soundsRef} />
-      <div className="relative w-full h-full flex flex-col items-center gap-4 justify-center">
+      <div className="snake-layout relative w-full h-full flex flex-col items-center gap-4 justify-center">
         <div
+          className="snake-board"
           style={{
             display: "grid",
             gridTemplateColumns: `repeat(${GRID_SIZE}, 1fr)`,
-            width: "min(80vw, 400px)",
-            height: "min(80vw, 400px)",
             border: "2px solid var(--line)",
             background: "var(--panel)",
           }}
@@ -285,7 +237,10 @@ export default function App() {
         )}
 
         {gameOver && (
-          <div className="text-center">
+          <div
+            className="absolute inset-0 z-10 flex flex-col items-center justify-center text-center"
+            style={{ background: "rgba(0,0,0,0.3)" }}
+          >
             <p
               className="text-xl font-bold mb-2"
               style={{ color: "var(--error)", fontFamily: "Fraunces, serif" }}
@@ -306,7 +261,7 @@ export default function App() {
         )}
 
         {/* Mobile directional buttons */}
-        <div className="grid grid-cols-3 gap-2 mt-4" style={{ width: "180px" }}>
+        <div className="grid grid-cols-3 gap-2" style={{ width: "180px" }}>
           <div />
           <button
             onClick={() => changeDirection("UP")}
