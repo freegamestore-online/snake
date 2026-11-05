@@ -2,8 +2,24 @@ import { GameShell, GameTopbar, GameAuth, useGameSounds } from "@freegamestore/g
 import { useLeaderboard } from '@freegamestore/games';
 import { useCallback, useEffect, useRef, useState } from "react";
 
+// useGameSounds reads SoundContext which GameShell provides INTERNALLY.
+// Calling it directly above <GameShell> would get a disconnected (muted)
+// default; AudioBridge is a tiny no-render child of GameShell that exposes
+// the real sounds API via ref to the App scope.
+type SoundsApi = ReturnType<typeof useGameSounds>;
+
+function AudioBridge({ apiRef }: { apiRef: React.MutableRefObject<SoundsApi | null> }) {
+  const sounds = useGameSounds();
+  apiRef.current = sounds;
+  return null;
+}
+
 type Direction = "UP" | "DOWN" | "LEFT" | "RIGHT";
 type Position = { x: number; y: number };
+
+const OPPOSITE: Record<Direction, Direction> = { UP: "DOWN", DOWN: "UP", LEFT: "RIGHT", RIGHT: "LEFT" };
+const ARROW_DIRS: Record<string, Direction> = { ArrowUp: "UP", ArrowDown: "DOWN", ArrowLeft: "LEFT", ArrowRight: "RIGHT" };
+const MAX_QUEUED_TURNS = 3;
 
 const GRID_SIZE = 20;
 const INITIAL_SPEED = 150;
@@ -24,13 +40,14 @@ function getRandomPosition(snake: Position[]): Position {
 export default function App() {
   const [snake, setSnake] = useState<Position[]>([{ x: 10, y: 10 }]);
   const [food, setFood] = useState<Position>({ x: 5, y: 5 });
-  const [direction, setDirection] = useState<Direction>("RIGHT");
   const [gameOver, setGameOver] = useState(false);
   const [score, setScore] = useState(0);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
 
-  const directionRef = useRef<Direction>(direction);
+  // Direction the snake last moved in, plus turns queued for upcoming ticks.
+  const directionRef = useRef<Direction>("RIGHT");
+  const turnQueueRef = useRef<Direction[]>([]);
   const snakeRef = useRef<Position[]>(snake);
   const foodRef = useRef<Position>(food);
   const scoreRef = useRef(score);
@@ -38,11 +55,8 @@ export default function App() {
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const { submitScore } = useLeaderboard("snake");
   const submittedRef = useRef(false);
-  const sounds = useGameSounds();
-  const soundsRef = useRef(sounds);
-  soundsRef.current = sounds;
+  const soundsRef = useRef<SoundsApi | null>(null);
 
-  directionRef.current = direction;
   snakeRef.current = snake;
   foodRef.current = food;
   scoreRef.current = score;
@@ -63,36 +77,32 @@ export default function App() {
     const initialSnake = [{ x: 10, y: 10 }];
     setSnake(initialSnake);
     setFood(getRandomPosition(initialSnake));
-    setDirection("RIGHT");
+    directionRef.current = "RIGHT";
+    turnQueueRef.current = [];
     setScore(0);
     setGameOver(false);
+    setPaused(false);
     setStarted(true);
   }, []);
 
+  // Validate against the last queued turn (or the direction last moved), so
+  // two quick presses within one tick can't reverse the snake into itself.
   const changeDirection = useCallback((newDir: Direction) => {
-    const current = directionRef.current;
-    if (
-      (newDir === "UP" && current !== "DOWN") ||
-      (newDir === "DOWN" && current !== "UP") ||
-      (newDir === "LEFT" && current !== "RIGHT") ||
-      (newDir === "RIGHT" && current !== "LEFT")
-    ) {
-      setDirection(newDir);
+    const queue = turnQueueRef.current;
+    const last = queue[queue.length - 1] ?? directionRef.current;
+    if (newDir !== last && newDir !== OPPOSITE[last] && queue.length < MAX_QUEUED_TURNS) {
+      queue.push(newDir);
     }
   }, []);
 
   // Keyboard controls
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowUp") changeDirection("UP");
-      else if (e.key === "ArrowDown") changeDirection("DOWN");
-      else if (e.key === "ArrowLeft") changeDirection("LEFT");
-      else if (e.key === "ArrowRight") changeDirection("RIGHT");
-
-      if (!started || gameOver) {
-        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) {
-          resetGame();
-        }
+      const dir = ARROW_DIRS[e.key];
+      if (dir) changeDirection(dir);
+      if (dir || e.key === " ") {
+        e.preventDefault();
+        if (!started || gameOver) resetGame();
       }
     };
     window.addEventListener("keydown", handleKey);
@@ -144,6 +154,9 @@ export default function App() {
       const head = currentSnake[0];
       if (!head) return;
 
+      const turn = turnQueueRef.current.shift();
+      if (turn) directionRef.current = turn;
+
       let newHead: Position;
       switch (directionRef.current) {
         case "UP":
@@ -167,14 +180,14 @@ export default function App() {
         newHead.y < 0 ||
         newHead.y >= GRID_SIZE
       ) {
-        soundsRef.current.playGameOver();
+        soundsRef.current?.playGameOver();
         setGameOver(true);
         return;
       }
 
       // Check self collision
       if (currentSnake.some((s) => s.x === newHead.x && s.y === newHead.y)) {
-        soundsRef.current.playGameOver();
+        soundsRef.current?.playGameOver();
         setGameOver(true);
         return;
       }
@@ -188,7 +201,7 @@ export default function App() {
         const newScore = scoreRef.current + 1;
         setScore(newScore);
         setFood(getRandomPosition(newSnake));
-        soundsRef.current.playScore();
+        soundsRef.current?.playScore();
       }
       setSnake(newSnake);
     }, speed);
@@ -225,6 +238,7 @@ export default function App() {
         />
       }
     >
+      <AudioBridge apiRef={soundsRef} />
       <div className="relative w-full h-full flex flex-col items-center gap-4 justify-center">
         <div
           style={{
