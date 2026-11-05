@@ -1,5 +1,4 @@
-import { GameShell, GameTopbar, GameAuth, useGameSounds } from "@freegamestore/games";
-import { useLeaderboard } from '@freegamestore/games';
+import { GameShell, GameTopbar, GameAuth, useGameSounds, useLeaderboard } from "@freegamestore/games";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GRID_SIZE, randomFreeCell, step, type Direction, type Position } from "./game";
 
@@ -18,6 +17,11 @@ function AudioBridge({ apiRef }: { apiRef: React.MutableRefObject<SoundsApi | nu
 const OPPOSITE: Record<Direction, Direction> = { UP: "DOWN", DOWN: "UP", LEFT: "RIGHT", RIGHT: "LEFT" };
 const ARROW_DIRS: Record<string, Direction> = { ArrowUp: "UP", ArrowDown: "DOWN", ArrowLeft: "LEFT", ArrowRight: "RIGHT" };
 const MAX_QUEUED_TURNS = 3;
+// D-pad cells in grid order; null leaves a gap.
+const DPAD: [Direction | null, string][] = [
+  [null, "gap-left"], ["UP", "^"], [null, "gap-right"],
+  ["LEFT", "<"], ["DOWN", "v"], ["RIGHT", ">"],
+];
 
 const INITIAL_SPEED = 150;
 const SPEED_DECREASE = 5;
@@ -243,7 +247,7 @@ export default function App() {
           >
             <p
               className="text-xl font-bold mb-2"
-              style={{ color: "var(--error)", fontFamily: "Fraunces, serif" }}
+              style={{ color: "var(--danger)", fontFamily: "Fraunces, serif" }}
             >
               Game Over!
             </p>
@@ -262,36 +266,20 @@ export default function App() {
 
         {/* Mobile directional buttons */}
         <div className="grid grid-cols-3 gap-2" style={{ width: "180px" }}>
-          <div />
-          <button
-            onClick={() => changeDirection("UP")}
-            className="p-3 rounded font-bold text-lg min-h-[2.75rem] min-w-[2.75rem]"
-            style={{ background: "var(--line)", color: "var(--ink)" }}
-          >
-            ^
-          </button>
-          <div />
-          <button
-            onClick={() => changeDirection("LEFT")}
-            className="p-3 rounded font-bold text-lg min-h-[2.75rem] min-w-[2.75rem]"
-            style={{ background: "var(--line)", color: "var(--ink)" }}
-          >
-            &lt;
-          </button>
-          <button
-            onClick={() => changeDirection("DOWN")}
-            className="p-3 rounded font-bold text-lg min-h-[2.75rem] min-w-[2.75rem]"
-            style={{ background: "var(--line)", color: "var(--ink)" }}
-          >
-            v
-          </button>
-          <button
-            onClick={() => changeDirection("RIGHT")}
-            className="p-3 rounded font-bold text-lg min-h-[2.75rem] min-w-[2.75rem]"
-            style={{ background: "var(--line)", color: "var(--ink)" }}
-          >
-            &gt;
-          </button>
+          {DPAD.map(([dir, label]) =>
+            dir ? (
+              <button
+                key={dir}
+                onClick={() => changeDirection(dir)}
+                className="p-3 rounded font-bold text-lg min-h-[2.75rem] min-w-[2.75rem]"
+                style={{ background: "var(--line)", color: "var(--ink)" }}
+              >
+                {label}
+              </button>
+            ) : (
+              <div key={label} />
+            ),
+          )}
         </div>
       </div>
     </GameShell>
